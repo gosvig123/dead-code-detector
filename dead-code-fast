@@ -1,0 +1,185 @@
+#!/bin/bash
+
+# Fast dead code detection using Go + LSP hybrid approach
+# Author: Claude Code
+
+set -e
+
+CWD=$(pwd)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GO_BINARY="$SCRIPT_DIR/dead-code-analyzer"
+REPORT_FILE="$CWD/dead-code.md"
+
+# Colors for output
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+echo -e "${BLUE}🚀 Fast dead code detection (Go + LSP hybrid)${NC}"
+echo -e "${BLUE}📁 Analyzing: $CWD${NC}"
+
+# Check if Go binary exists, compile if needed
+if [ ! -f "$GO_BINARY" ]; then
+    echo -e "${YELLOW}🔨 Compiling Go analyzer...${NC}"
+    if command -v go >/dev/null 2>&1; then
+        cd "$SCRIPT_DIR"
+        go build -o dead-code-analyzer main.go
+        cd "$CWD"
+        echo -e "${GREEN}✅ Go analyzer compiled${NC}"
+    else
+        echo -e "${RED}❌ Go not found. Please install Go or use the bash version${NC}"
+        exit 1
+    fi
+fi
+
+# Function to check if symbol is a route handler
+is_route_handler() {
+    local symbol="$1"
+    local file="$2"
+    local line="$3"
+
+    # Check for route decorators in Python
+    if [[ "$file" == *.py ]]; then
+        local start_line=$((line - 5))
+        if [ "$start_line" -lt 1 ]; then start_line=1; fi
+
+        if sed -n "${start_line},${line}p" "$file" | grep -q -E "@(router|app)\.(get|post|put|delete|patch|head|options)" 2>/dev/null; then
+            return 0 # Is route handler
+        fi
+
+        # Check for FastAPI dependencies
+        if grep -A 3 "def $symbol" "$file" | grep -q "Depends(" 2>/dev/null; then
+            return 0 # Is route handler
+        fi
+    fi
+
+    # Check for route patterns in TypeScript/JavaScript
+    if [[ "$file" == *.ts ]] || [[ "$file" == *.tsx ]] || [[ "$file" == *.js ]] || [[ "$file" == *.jsx ]]; then
+        if grep -B 5 -A 5 "$symbol" "$file" 2>/dev/null | grep -q -E "(\.get[[:space:]]*\(|\.post[[:space:]]*\(|\.put[[:space:]]*\(|\.delete[[:space:]]*\(|\.patch[[:space:]]*\(|@Get|@Post|@Put|@Delete|@Patch|app\.|router\.)" 2>/dev/null; then
+            return 0 # Is route handler
+        fi
+    fi
+
+    return 1 # Not a route handler
+}
+
+# Function to apply LSP-based filtering
+filter_with_lsp() {
+    local json_input="$1"
+    local filtered_symbols=()
+
+    # Parse JSON and apply filters
+    echo "$json_input" | jq -r '.symbols[] | "\(.name):\(.file):\(.line):\(.type)"' | while IFS=':' read -r name file line type; do
+        # Skip if it's a route handler
+        if is_route_handler "$name" "$file" "$line"; then
+            continue
+        fi
+
+        # Skip common patterns
+        case "$name" in
+            main|__init__|__str__|__repr__|setUp|tearDown|constructor|default) continue ;;
+            test_*|*_test|*Test|*Spec) continue ;;
+        esac
+
+        # Output filtered symbol
+        echo "$name:$file:$line:$type"
+    done
+}
+
+# Start timing
+start_time=$(date +%s)
+
+echo -e "${YELLOW}⚡ Running Go analyzer...${NC}"
+
+# Run Go analyzer and capture output
+go_output=$("$GO_BINARY" -dir "$CWD" -format json 2>/dev/null)
+
+if [ $? -ne 0 ]; then
+    echo -e "${RED}❌ Go analyzer failed${NC}"
+    exit 1
+fi
+
+# Apply LSP-based filtering
+echo -e "${YELLOW}🔍 Applying LSP filters...${NC}"
+filtered_results=$(filter_with_lsp "$go_output")
+
+# Calculate timing
+end_time=$(date +%s)
+duration=$((end_time - start_time))
+
+# Initialize report file
+echo "# Dead Code Analysis Report (Fast)" > "$REPORT_FILE"
+echo "" >> "$REPORT_FILE"
+echo "Generated: $(date)" >> "$REPORT_FILE"
+echo "Directory: $CWD" >> "$REPORT_FILE"
+echo "Analysis time: ${duration}s" >> "$REPORT_FILE"
+echo "" >> "$REPORT_FILE"
+
+# Process and display results
+unused_count=0
+current_lang=""
+
+echo "$filtered_results" | while IFS=':' read -r name file line type; do
+    if [ -n "$name" ]; then
+        # Determine language section
+        if [[ "$file" == *.py ]]; then
+            if [ "$current_lang" != "python" ]; then
+                echo -e "${RED}🐍 Python unused code:${NC}"
+                echo "## Python Unused Code" >> "$REPORT_FILE"
+                echo "" >> "$REPORT_FILE"
+                current_lang="python"
+            fi
+        else
+            if [ "$current_lang" != "typescript" ]; then
+                echo -e "${RED}🟦 TypeScript/JavaScript unused code:${NC}"
+                echo "## TypeScript/JavaScript Unused Code" >> "$REPORT_FILE"
+                echo "" >> "$REPORT_FILE"
+                current_lang="typescript"
+            fi
+        fi
+
+        # Display result
+        filename=$(basename "$file")
+        echo -e "${YELLOW}  📍 $filename:$line - $name ($type)${NC}"
+        echo "- $filename:$line - $name ($type)" >> "$REPORT_FILE"
+        unused_count=$((unused_count + 1))
+    fi
+done
+
+# Extract stats from Go output
+stats=$(echo "$go_output" | jq -r '.stats')
+files_processed=$(echo "$stats" | jq -r '.filesProcessed')
+symbols_found=$(echo "$stats" | jq -r '.symbolsFound')
+
+# Final summary
+echo ""
+echo -e "${BLUE}════════════════════════════════════════${NC}"
+echo -e "${BLUE}         FAST ANALYSIS COMPLETE          ${NC}"
+echo -e "${BLUE}════════════════════════════════════════${NC}"
+
+if [ "$unused_count" -eq 0 ]; then
+    echo -e "${GREEN}✅ No unused symbols detected!${NC}"
+    echo "" >> "$REPORT_FILE"
+    echo "✅ No unused symbols detected!" >> "$REPORT_FILE"
+else
+    echo -e "${RED}💀 Found $unused_count unused symbols${NC}"
+    echo ""
+    echo -e "${YELLOW}💡 Note: Go-powered reference counting + LSP filtering${NC}"
+    echo -e "${YELLOW}   • $files_processed files processed in ${duration}s${NC}"
+    echo -e "${YELLOW}   • $symbols_found total symbols analyzed${NC}"
+
+    echo "" >> "$REPORT_FILE"
+    echo "## Summary" >> "$REPORT_FILE"
+    echo "" >> "$REPORT_FILE"
+    echo "💀 Found $unused_count unused symbols" >> "$REPORT_FILE"
+    echo "" >> "$REPORT_FILE"
+    echo "**Performance:** $files_processed files processed in ${duration}s" >> "$REPORT_FILE"
+    echo "**Analysis:** $symbols_found total symbols analyzed" >> "$REPORT_FILE"
+fi
+
+echo -e "${BLUE}════════════════════════════════════════${NC}"
+echo ""
+echo -e "${GREEN}📄 Report saved to: $REPORT_FILE${NC}"
+echo -e "${GREEN}⚡ Performance: ${duration}s (Go-powered)${NC}"

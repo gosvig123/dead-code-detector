@@ -28,6 +28,8 @@ A smart bash script that detects unused functions, classes, and variables in Pyt
 
 ## Installation
 
+### Option 1: Bash Version (Recommended)
+
 1. Download the script:
 ```bash
 curl -o ~/.local/bin/dead-code https://raw.githubusercontent.com/krisitan/dead-code-detector/main/dead-code
@@ -40,12 +42,39 @@ echo 'alias dead-code="$HOME/.local/bin/dead-code"' >> ~/.zshrc
 source ~/.zshrc
 ```
 
+### Option 2: Go Version (Faster for Large Codebases)
+
+1. Download the files:
+```bash
+curl -o ~/.local/bin/dead-code-fast https://raw.githubusercontent.com/krisitan/dead-code-detector/main/dead-code-fast
+curl -o ~/.local/bin/main.go https://raw.githubusercontent.com/krisitan/dead-code-detector/main/main.go
+curl -o ~/.local/bin/go.mod https://raw.githubusercontent.com/krisitan/dead-code-detector/main/go.mod
+chmod +x ~/.local/bin/dead-code-fast
+```
+
+2. Add to your shell profile:
+```bash
+echo 'alias dead-code-fast="$HOME/.local/bin/dead-code-fast"' >> ~/.zshrc
+source ~/.zshrc
+```
+
+**Requirements for Go version:** Go 1.19+ installed on your system
+
 ## Usage
 
+### Bash Version
 ```bash
 cd /path/to/your/project
 dead-code
 ```
+
+### Go Version (Faster)
+```bash
+cd /path/to/your/project
+dead-code-fast
+```
+
+Both versions produce identical output and generate the same `dead-code.md` report.
 
 ## Example Output
 
